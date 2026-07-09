@@ -1,6 +1,7 @@
 /* ============================================================
    Sales Follow-up Cockpit — MVP
    Persoonlijke sales-executie cockpit. Geen CRM.
+   Draait om het VOLGEND CONTACTMOMENT (next contact date).
    Opslag: localStorage (later evt. te vervangen door Supabase).
    ============================================================ */
 
@@ -11,36 +12,44 @@ const STORAGE_KEY = 'sales-cockpit-tasks-v1';
 /* Labels voor weergave */
 const ACTION_LABELS = {
   bellen: 'Bellen',
-  reminder: 'Reminder mail',
-  wachten: 'Wachten op klant',
-  offerte: 'Offerte opvolgen',
-  handmatig: 'Handmatige actie',
+  mail: 'Offerte opvolgen per mail',
+  anders: 'Anders',
 };
 
 const STATUS_LABELS = {
   open: 'Open',
   wachten: 'Wachten',
-  gedaan: 'Gedaan',
+  opgevolgd: 'Opgevolgd',
   gewonnen: 'Gewonnen',
   verloren: 'Verloren',
+  gedaan: 'Opgevolgd', // fallback voor oude data
 };
 
-const PRIORITY_LABELS = {
-  laag: 'Laag',
-  normaal: 'Normaal',
-  hoog: 'Hoog',
+/* Uitkomsten bij het opvolgen van een taak.
+   closeStatus = status die de HUIDIGE taak krijgt (afgehandeld).
+   Alles behalve gewonnen/verloren vereist een nieuw contactmoment. */
+const OUTCOMES = {
+  contact: { label: 'Contact gehad', closeStatus: 'opgevolgd' },
+  geen: { label: 'Geen contact', closeStatus: 'opgevolgd' },
+  offerte: { label: 'Offerte opgevolgd', closeStatus: 'opgevolgd' },
+  wacht: { label: 'Wacht op klant', closeStatus: 'opgevolgd' },
+  gewonnen: { label: 'Gewonnen', closeStatus: 'gewonnen' },
+  verloren: { label: 'Verloren', closeStatus: 'verloren' },
 };
 
 /* Statussen die een taak als "afgehandeld" beschouwen */
-const CLOSED_STATUSES = ['gedaan', 'gewonnen', 'verloren'];
+const CLOSED_STATUSES = ['opgevolgd', 'gewonnen', 'verloren'];
 
-/* ---------- Data laag ---------- */
+/* ---------- Data laag ----------
+   De enige plek die met opslag praat. Voor een latere Supabase-migratie
+   hoeven alleen load()/save() async te worden; de rest blijft ongemoeid. */
 
 const store = {
   load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      return parsed.map(migrate);
     } catch (e) {
       console.error('Kon taken niet laden:', e);
       return [];
@@ -50,6 +59,17 @@ const store = {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
   },
 };
+
+/* Migreer oude taken naar het nieuwe model, zodat bestaande data blijft werken. */
+function migrate(t) {
+  const actionMap = { reminder: 'mail', offerte: 'mail', wachten: 'anders', handmatig: 'anders' };
+  if (actionMap[t.action]) t.action = actionMap[t.action];
+  if (!['bellen', 'mail', 'anders'].includes(t.action)) t.action = 'anders';
+  if (t.status === 'gedaan') t.status = 'opgevolgd';
+  if (!('appointment' in t)) t.appointment = '';
+  if (!('outcome' in t)) t.outcome = null;
+  return t;
+}
 
 let tasks = store.load();
 
@@ -98,14 +118,13 @@ function isOpen(task) {
 }
 
 /**
- * Bepaalt in welke sectie een taak valt.
- * Open taken -> op basis van due date.
- * Afgehandeld vandaag -> "afgerond".
+ * Bepaalt in welke sectie een taak valt, puur op basis van het
+ * volgend contactmoment (due). Afgehandeld vandaag -> "opgevolgd".
  */
 function classify(task) {
   const today = todayISO();
   if (CLOSED_STATUSES.includes(task.status)) {
-    return task.closedDate === today ? 'afgerond' : 'archief';
+    return task.closedDate === today ? 'opgevolgd' : 'archief';
   }
   const diff = daysBetween(today, task.due);
   if (diff < 0) return 'telaat';
@@ -120,23 +139,28 @@ const SECTIONS = [
   { key: 'vandaag', title: 'Vandaag', modifier: 'today', empty: 'Niks te doen vandaag.' },
   { key: 'morgen', title: 'Morgen', modifier: 'morgen', empty: 'Morgen nog niets gepland.' },
   { key: 'week', title: 'Komende 7 dagen', modifier: 'week', empty: 'Komende week nog leeg.' },
-  { key: 'afgerond', title: 'Afgerond vandaag', modifier: 'afgerond', empty: 'Nog niets afgerond vandaag.' },
+  { key: 'opgevolgd', title: 'Opgevolgd vandaag', modifier: 'opgevolgd', empty: 'Nog niets opgevolgd vandaag.' },
 ];
 
-/* ---------- Rendering ---------- */
-
-const board = document.getElementById('board');
+/* ---------- Sorteren ----------
+   Overal op volgend contactmoment: oudste/eerste datum bovenaan.
+   Bij gelijke datum: prioriteit, daarna dealwaarde. In "Te laat" betekent
+   dit vanzelf: langst geleden gemiste opvolging staat bovenaan. */
 
 function priorityRank(p) {
   return { hoog: 0, normaal: 1, laag: 2 }[p] ?? 1;
 }
 
-function sortTasks(list) {
-  return list.slice().sort((a, b) => {
-    if (a.due !== b.due) return a.due < b.due ? -1 : 1;
-    return priorityRank(a.priority) - priorityRank(b.priority);
-  });
+function sortByContactMoment(a, b) {
+  if (a.due !== b.due) return a.due < b.due ? -1 : 1;
+  const p = priorityRank(a.priority) - priorityRank(b.priority);
+  if (p !== 0) return p;
+  return (b.value || 0) - (a.value || 0);
 }
+
+/* ---------- Rendering ---------- */
+
+const board = document.getElementById('board');
 
 function render() {
   const buckets = {};
@@ -148,7 +172,7 @@ function render() {
 
   board.innerHTML = '';
   SECTIONS.forEach((section) => {
-    const list = sortTasks(buckets[section.key]);
+    const list = buckets[section.key].slice().sort(sortByContactMoment);
     board.appendChild(renderSection(section, list));
   });
 
@@ -158,7 +182,7 @@ function render() {
 function renderStats(buckets) {
   document.getElementById('stat-today').textContent = buckets.vandaag.length;
   document.getElementById('stat-overdue').textContent = buckets.telaat.length;
-  document.getElementById('stat-done').textContent = buckets.afgerond.length;
+  document.getElementById('stat-done').textContent = buckets.opgevolgd.length;
 }
 
 function el(tag, className, text) {
@@ -206,12 +230,20 @@ function renderCard(task) {
   const overdue = isOpen(task) && daysBetween(todayISO(), task.due) < 0;
   meta.appendChild(el('span', `badge badge--due${overdue ? ' badge--overdue' : ''}`, formatDue(task.due)));
 
-  meta.appendChild(el('span', `badge badge--status-${task.status}`, STATUS_LABELS[task.status]));
+  meta.appendChild(el('span', `badge badge--status-${task.status}`, STATUS_LABELS[task.status] || task.status));
 
   if (task.priority === 'hoog') {
     meta.appendChild(el('span', 'badge badge--prio-hoog', 'Hoog'));
   }
+  if (done && task.outcome) {
+    meta.appendChild(el('span', 'badge badge--outcome', task.outcome));
+  }
   main.appendChild(meta);
+
+  /* Afgesproken tijd / afspraak — opvallend zichtbaar */
+  if (task.appointment) {
+    main.appendChild(el('div', 'card__appointment', task.appointment));
+  }
 
   if (task.note) {
     main.appendChild(el('div', 'card__note', task.note));
@@ -222,9 +254,13 @@ function renderCard(task) {
   /* Acties */
   const actions = el('div', 'card__actions');
   if (!done) {
-    const doneBtn = el('button', 'btn btn--done', 'Gedaan');
-    doneBtn.addEventListener('click', () => markDone(task.id));
-    actions.appendChild(doneBtn);
+    const followBtn = el('button', 'btn btn--done', 'Opgevolgd');
+    followBtn.addEventListener('click', () => openFollowup(task.id));
+    actions.appendChild(followBtn);
+
+    const noContactBtn = el('button', 'btn', 'Geen contact');
+    noContactBtn.addEventListener('click', () => openNoContact(task.id));
+    actions.appendChild(noContactBtn);
 
     const resBtn = el('button', 'btn', 'Nieuwe datum');
     resBtn.addEventListener('click', () => openReschedule(task.id));
@@ -239,19 +275,28 @@ function renderCard(task) {
   return card;
 }
 
-/* ---------- Acties op taken ---------- */
-
-function markDone(id) {
-  const task = tasks.find((t) => t.id === id);
-  if (!task) return;
-  task.status = 'gedaan';
-  task.closedDate = todayISO();
-  persist();
-}
-
 function persist() {
   store.save(tasks);
   render();
+}
+
+/** Maakt een nieuwe opvolgtaak met sensibele defaults. */
+function newTask(fields) {
+  return {
+    id: uid(),
+    company: '',
+    action: 'bellen',
+    due: todayISO(),
+    status: 'open',
+    priority: 'normaal',
+    value: null,
+    note: '',
+    appointment: '',
+    outcome: null,
+    closedDate: null,
+    created: todayISO(),
+    ...fields,
+  };
 }
 
 /* ---------- Modal: toevoegen / bewerken ---------- */
@@ -265,6 +310,7 @@ const F = {
   company: document.getElementById('field-company'),
   action: document.getElementById('field-action'),
   due: document.getElementById('field-due'),
+  appointment: document.getElementById('field-appointment'),
   status: document.getElementById('field-status'),
   priority: document.getElementById('field-priority'),
   value: document.getElementById('field-value'),
@@ -313,6 +359,7 @@ function openEdit(id) {
   F.company.value = task.company;
   F.action.value = task.action;
   F.due.value = task.due;
+  F.appointment.value = task.appointment || '';
   F.status.value = task.status;
   F.priority.value = task.priority;
   F.value.value = task.value || '';
@@ -322,7 +369,7 @@ function openEdit(id) {
   openModal();
 }
 
-/* Autofollow-datums baseren op de gekozen opvolgdatum */
+/* Autofollow-datums baseren op het gekozen volgend contactmoment */
 function syncAutofollowDates() {
   const base = F.due.value || todayISO();
   afReminderDate.value = addDaysISO(base, 3);
@@ -346,6 +393,7 @@ form.addEventListener('submit', (e) => {
     company: F.company.value.trim(),
     action: F.action.value,
     due: F.due.value,
+    appointment: F.appointment.value.trim(),
     status: F.status.value,
     priority: F.priority.value,
     value: F.value.value ? Number(F.value.value) : null,
@@ -366,43 +414,22 @@ form.addEventListener('submit', (e) => {
     }
   } else {
     /* Nieuw */
-    const task = {
-      id: uid(),
-      ...data,
-      closedDate: CLOSED_STATUSES.includes(data.status) ? todayISO() : null,
-      created: todayISO(),
-    };
-    tasks.push(task);
+    const closed = CLOSED_STATUSES.includes(data.status);
+    tasks.push(newTask({ ...data, closedDate: closed ? todayISO() : null }));
 
     /* Automatische opvolgregel: offerte gestuurd */
     if (offerteSent.checked) {
       if (afReminder.checked && afReminderDate.value) {
-        tasks.push({
-          id: uid(),
-          company: data.company,
-          action: 'reminder',
-          due: afReminderDate.value,
-          status: 'open',
-          priority: data.priority,
-          value: data.value,
-          note: 'Auto: reminder na offerte',
-          closedDate: null,
-          created: todayISO(),
-        });
+        tasks.push(newTask({
+          company: data.company, action: 'mail', due: afReminderDate.value,
+          priority: data.priority, value: data.value, note: 'Auto: offerte opvolgen per mail',
+        }));
       }
       if (afCall.checked && afCallDate.value) {
-        tasks.push({
-          id: uid(),
-          company: data.company,
-          action: 'bellen',
-          due: afCallDate.value,
-          status: 'open',
-          priority: data.priority,
-          value: data.value,
-          note: 'Auto: bellen na offerte',
-          closedDate: null,
-          created: todayISO(),
-        });
+        tasks.push(newTask({
+          company: data.company, action: 'bellen', due: afCallDate.value,
+          priority: data.priority, value: data.value, note: 'Auto: bellen na offerte',
+        }));
       }
     }
   }
@@ -411,7 +438,136 @@ form.addEventListener('submit', (e) => {
   closeModal();
 });
 
-/* ---------- Modal: herplannen ---------- */
+/* ---------- Modal: Opgevolgd (uitkomst kiezen) ---------- */
+
+const fuOverlay = document.getElementById('followup-overlay');
+const fuForm = document.getElementById('followup-form');
+const fuId = document.getElementById('fu-id');
+const fuCompany = document.getElementById('fu-company');
+const fuOutcome = document.getElementById('fu-outcome');
+const fuNext = document.getElementById('fu-next');
+const fuAction = document.getElementById('fu-action');
+const fuDate = document.getElementById('fu-date');
+const fuAppointment = document.getElementById('fu-appointment');
+const fuNote = document.getElementById('fu-note');
+
+function openFollowup(id) {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  fuForm.reset();
+  fuId.value = id;
+  fuCompany.textContent = `${task.company} — ${ACTION_LABELS[task.action] || task.action}`;
+  fuOutcome.value = '';
+  fuAction.value = task.action;
+  fuDate.value = addDaysISO(todayISO(), 7);
+  syncFollowupNext();
+  fuOverlay.hidden = false;
+}
+
+function closeFollowup() {
+  fuOverlay.hidden = true;
+  fuForm.reset();
+}
+
+/* Toon het "volgend contactmoment"-blok tenzij gewonnen/verloren. */
+function syncFollowupNext() {
+  const oc = OUTCOMES[fuOutcome.value];
+  const needsNext = oc && oc.closeStatus === 'opgevolgd';
+  fuNext.hidden = !needsNext;
+  fuDate.required = needsNext;
+}
+
+fuOutcome.addEventListener('change', syncFollowupNext);
+
+fuForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const task = tasks.find((t) => t.id === fuId.value);
+  const oc = OUTCOMES[fuOutcome.value];
+  if (!task || !oc) return;
+
+  const needsNext = oc.closeStatus === 'opgevolgd';
+  if (needsNext && !fuDate.value) return; // veiligheidscheck
+
+  /* Huidige taak afsluiten met de gekozen uitkomst */
+  task.status = oc.closeStatus;
+  task.outcome = oc.label;
+  task.closedDate = todayISO();
+
+  /* Nieuw contactmoment plannen (behalve bij gewonnen/verloren) */
+  if (needsNext) {
+    tasks.push(newTask({
+      company: task.company,
+      action: fuAction.value,
+      due: fuDate.value,
+      status: fuOutcome.value === 'wacht' ? 'wachten' : 'open',
+      priority: task.priority,
+      value: task.value,
+      appointment: fuAppointment.value.trim(),
+      note: fuNote.value.trim(),
+    }));
+  }
+
+  persist();
+  closeFollowup();
+});
+
+/* ---------- Modal: Geen contact (snelle nieuwe belpoging) ---------- */
+
+const ncOverlay = document.getElementById('nocontact-overlay');
+const ncForm = document.getElementById('nocontact-form');
+const ncId = document.getElementById('nc-id');
+const ncCompany = document.getElementById('nc-company');
+const ncDate = document.getElementById('nc-date');
+const ncAppointment = document.getElementById('nc-appointment');
+const ncNote = document.getElementById('nc-note');
+
+function openNoContact(id) {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  ncForm.reset();
+  ncId.value = id;
+  ncCompany.textContent = task.company;
+  ncDate.value = addDaysISO(todayISO(), 2); // standaardvoorstel: over 2 dagen
+  ncOverlay.hidden = false;
+}
+
+function closeNoContact() {
+  ncOverlay.hidden = true;
+  ncForm.reset();
+}
+
+document.getElementById('nc-quick').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-days]');
+  if (!btn) return;
+  ncDate.value = addDaysISO(todayISO(), Number(btn.dataset.days));
+});
+
+ncForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const task = tasks.find((t) => t.id === ncId.value);
+  if (!task || !ncDate.value) return;
+
+  /* Huidige taak afsluiten als "geen contact" */
+  task.status = 'opgevolgd';
+  task.outcome = 'Geen contact';
+  task.closedDate = todayISO();
+
+  /* Nieuwe beltaak op de gekozen datum */
+  tasks.push(newTask({
+    company: task.company,
+    action: 'bellen',
+    due: ncDate.value,
+    priority: task.priority,
+    value: task.value,
+    appointment: ncAppointment.value.trim(),
+    note: ncNote.value.trim(),
+  }));
+
+  persist();
+  closeNoContact();
+});
+
+/* ---------- Modal: Nieuwe datum (zelfde taak verplaatsen) ---------- */
 
 const resOverlay = document.getElementById('reschedule-overlay');
 const resForm = document.getElementById('reschedule-form');
@@ -444,11 +600,6 @@ resForm.addEventListener('submit', (e) => {
   const task = tasks.find((t) => t.id === resId.value);
   if (task && resDate.value) {
     task.due = resDate.value;
-    /* Herplannen zet een afgehandelde taak weer open */
-    if (CLOSED_STATUSES.includes(task.status)) {
-      task.status = 'open';
-      task.closedDate = null;
-    }
     persist();
   }
   closeReschedule();
@@ -459,20 +610,31 @@ resForm.addEventListener('submit', (e) => {
 document.getElementById('btn-new-task').addEventListener('click', openNew);
 document.getElementById('modal-close').addEventListener('click', closeModal);
 document.getElementById('modal-cancel').addEventListener('click', closeModal);
+document.getElementById('followup-close').addEventListener('click', closeFollowup);
+document.getElementById('followup-cancel').addEventListener('click', closeFollowup);
+document.getElementById('nocontact-close').addEventListener('click', closeNoContact);
+document.getElementById('nocontact-cancel').addEventListener('click', closeNoContact);
 document.getElementById('reschedule-close').addEventListener('click', closeReschedule);
 document.getElementById('reschedule-cancel').addEventListener('click', closeReschedule);
 
-overlay.addEventListener('click', (e) => {
-  if (e.target === overlay) closeModal();
+/* Sluiten door op de achtergrond te klikken */
+[
+  [overlay, closeModal],
+  [fuOverlay, closeFollowup],
+  [ncOverlay, closeNoContact],
+  [resOverlay, closeReschedule],
+].forEach(([node, close]) => {
+  node.addEventListener('click', (e) => {
+    if (e.target === node) close();
+  });
 });
-resOverlay.addEventListener('click', (e) => {
-  if (e.target === resOverlay) closeReschedule();
-});
+
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (!overlay.hidden) closeModal();
-    if (!resOverlay.hidden) closeReschedule();
-  }
+  if (e.key !== 'Escape') return;
+  if (!overlay.hidden) closeModal();
+  if (!fuOverlay.hidden) closeFollowup();
+  if (!ncOverlay.hidden) closeNoContact();
+  if (!resOverlay.hidden) closeReschedule();
 });
 
 /* ---------- Demo-data bij eerste gebruik ---------- */
@@ -481,12 +643,13 @@ function seedIfEmpty() {
   if (tasks.length > 0) return;
   const t = todayISO();
   tasks = [
-    { id: uid(), company: 'Acme B.V.', action: 'offerte', due: addDaysISO(t, -2), status: 'open', priority: 'hoog', value: 12000, note: 'Offerte 2 dagen geleden gestuurd, nog niks gehoord.', closedDate: null, created: t },
-    { id: uid(), company: 'Jansen Techniek', action: 'bellen', due: t, status: 'open', priority: 'normaal', value: 4500, note: 'Terugbellen over planning.', closedDate: null, created: t },
-    { id: uid(), company: 'De Vries Consulting', action: 'reminder', due: t, status: 'open', priority: 'laag', value: null, note: '', closedDate: null, created: t },
-    { id: uid(), company: 'Bakker & Zn', action: 'bellen', due: addDaysISO(t, 1), status: 'wachten', priority: 'normaal', value: 8000, note: 'Wacht op akkoord directie.', closedDate: null, created: t },
-    { id: uid(), company: 'Pixel Studio', action: 'offerte', due: addDaysISO(t, 4), status: 'open', priority: 'normaal', value: 6500, note: '', closedDate: null, created: t },
-    { id: uid(), company: 'Groen Advies', action: 'handmatig', due: t, status: 'gedaan', priority: 'laag', value: null, note: 'Voorstel doorgestuurd.', closedDate: t, created: t },
+    newTask({ company: 'Acme B.V.', action: 'mail', due: addDaysISO(t, -7), status: 'open', priority: 'hoog', value: 12000, note: 'Offerte gestuurd, nog niks gehoord.' }),
+    newTask({ company: 'Meridian Groep', action: 'bellen', due: addDaysISO(t, -1), status: 'open', priority: 'normaal', value: 3000, note: 'Vorige keer niet opgenomen.' }),
+    newTask({ company: 'Jansen Techniek', action: 'bellen', due: t, status: 'open', priority: 'hoog', value: 4500, appointment: '10:30', note: 'Terugbellen over planning.' }),
+    newTask({ company: 'De Vries Consulting', action: 'mail', due: t, status: 'open', priority: 'laag', appointment: 'Na 14:00' }),
+    newTask({ company: 'Bakker & Zn', action: 'bellen', due: addDaysISO(t, 1), status: 'wachten', priority: 'normaal', value: 8000, note: 'Wacht op akkoord directie.' }),
+    newTask({ company: 'Pixel Studio', action: 'mail', due: addDaysISO(t, 4), status: 'open', priority: 'normaal', value: 6500 }),
+    newTask({ company: 'Groen Advies', action: 'bellen', due: t, status: 'opgevolgd', priority: 'laag', outcome: 'Contact gehad', closedDate: t, note: 'Belt volgende week zelf terug.' }),
   ];
   store.save(tasks);
 }

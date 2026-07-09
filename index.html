@@ -10,7 +10,7 @@
   <header class="topbar">
     <div class="topbar__title">
       <h1>Sales Follow-up Cockpit</h1>
-      <p class="topbar__subtitle">Jouw persoonlijke opvolging — geen CRM, geen gedoe.</p>
+      <p class="topbar__subtitle">Draait om je volgend contactmoment. Nooit meer te laat opvolgen.</p>
     </div>
     <div class="stats" id="stats">
       <div class="stat stat--today">
@@ -23,7 +23,7 @@
       </div>
       <div class="stat stat--done">
         <span class="stat__value" id="stat-done">0</span>
-        <span class="stat__label">Afgerond vandaag</span>
+        <span class="stat__label">Opgevolgd vandaag</span>
       </div>
     </div>
     <button class="btn btn--primary btn--new" id="btn-new-task">+ Nieuwe follow-up</button>
@@ -33,7 +33,7 @@
     <!-- Secties worden hier gerenderd -->
   </main>
 
-  <!-- Modal voor toevoegen/bewerken -->
+  <!-- Modal: toevoegen / bewerken -->
   <div class="modal-overlay" id="modal-overlay" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal__header">
@@ -53,18 +53,21 @@
             <span class="form__label">Type actie</span>
             <select id="field-action">
               <option value="bellen">Bellen</option>
-              <option value="reminder">Reminder mail</option>
-              <option value="wachten">Wachten op klant</option>
-              <option value="offerte">Offerte opvolgen</option>
-              <option value="handmatig">Handmatige actie</option>
+              <option value="mail">Offerte opvolgen per mail</option>
+              <option value="anders">Anders</option>
             </select>
           </label>
 
           <label class="form__row">
-            <span class="form__label">Opvolgdatum</span>
+            <span class="form__label">Volgend contactmoment *</span>
             <input type="date" id="field-due" required />
           </label>
         </div>
+
+        <label class="form__row">
+          <span class="form__label">Afgesproken tijd / afspraak (optioneel)</span>
+          <input type="text" id="field-appointment" placeholder="Bijv. 10:30 · Na 14:00 bellen · Belt zelf terug" autocomplete="off" />
+        </label>
 
         <div class="form__grid">
           <label class="form__row">
@@ -72,7 +75,7 @@
             <select id="field-status">
               <option value="open">Open</option>
               <option value="wachten">Wachten</option>
-              <option value="gedaan">Gedaan</option>
+              <option value="opgevolgd">Opgevolgd</option>
               <option value="gewonnen">Gewonnen</option>
               <option value="verloren">Verloren</option>
             </select>
@@ -108,7 +111,7 @@
             <p class="autofollow__hint">Er worden twee losse taken aangemaakt. Pas de datums gerust aan.</p>
             <label class="autofollow__opt">
               <input type="checkbox" id="af-reminder" checked />
-              <span>Reminder mail op</span>
+              <span>Offerte opvolgen per mail op</span>
               <input type="date" id="af-reminder-date" />
             </label>
             <label class="autofollow__opt">
@@ -127,11 +130,105 @@
     </div>
   </div>
 
-  <!-- Modal voor herplannen -->
+  <!-- Modal: Opgevolgd (uitkomst kiezen) -->
+  <div class="modal-overlay" id="followup-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="followup-title">
+      <div class="modal__header">
+        <h2 id="followup-title">Opgevolgd — wat is de uitkomst?</h2>
+        <button class="modal__close" id="followup-close" aria-label="Sluiten">&times;</button>
+      </div>
+      <form id="followup-form" class="form">
+        <input type="hidden" id="fu-id" />
+        <p class="reschedule__company" id="fu-company"></p>
+
+        <label class="form__row">
+          <span class="form__label">Uitkomst *</span>
+          <select id="fu-outcome" required>
+            <option value="" disabled selected>— kies uitkomst —</option>
+            <option value="contact">Contact gehad</option>
+            <option value="geen">Geen contact</option>
+            <option value="offerte">Offerte opgevolgd</option>
+            <option value="wacht">Wacht op klant</option>
+            <option value="gewonnen">Gewonnen</option>
+            <option value="verloren">Verloren</option>
+          </select>
+        </label>
+
+        <div class="fu-next" id="fu-next" hidden>
+          <p class="autofollow__hint">Plan direct het volgende contactmoment. Er wordt een nieuwe opvolgtaak aangemaakt.</p>
+          <div class="form__grid">
+            <label class="form__row">
+              <span class="form__label">Nieuwe actie</span>
+              <select id="fu-action">
+                <option value="bellen">Bellen</option>
+                <option value="mail">Offerte opvolgen per mail</option>
+                <option value="anders">Anders</option>
+              </select>
+            </label>
+            <label class="form__row">
+              <span class="form__label">Volgend contactmoment *</span>
+              <input type="date" id="fu-date" />
+            </label>
+          </div>
+          <label class="form__row">
+            <span class="form__label">Afgesproken tijd / afspraak (optioneel)</span>
+            <input type="text" id="fu-appointment" placeholder="Bijv. 10:30 · Na 14:00 bellen" autocomplete="off" />
+          </label>
+          <label class="form__row">
+            <span class="form__label">Korte notitie</span>
+            <textarea id="fu-note" rows="2" placeholder="Bijv. Wil offerte nog intern bespreken"></textarea>
+          </label>
+        </div>
+
+        <div class="form__actions">
+          <button type="button" class="btn btn--ghost" id="followup-cancel">Annuleren</button>
+          <button type="submit" class="btn btn--primary">Opslaan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Geen contact (snelle nieuwe belpoging) -->
+  <div class="modal-overlay" id="nocontact-overlay" hidden>
+    <div class="modal modal--small" role="dialog" aria-modal="true" aria-labelledby="nocontact-title">
+      <div class="modal__header">
+        <h2 id="nocontact-title">Geen contact — plan nieuwe belpoging</h2>
+        <button class="modal__close" id="nocontact-close" aria-label="Sluiten">&times;</button>
+      </div>
+      <form id="nocontact-form" class="form">
+        <input type="hidden" id="nc-id" />
+        <p class="reschedule__company" id="nc-company"></p>
+        <div class="reschedule__quick" id="nc-quick">
+          <button type="button" class="btn btn--chip" data-days="1">+1 dag</button>
+          <button type="button" class="btn btn--chip" data-days="2">+2 dagen</button>
+          <button type="button" class="btn btn--chip" data-days="3">+3 dagen</button>
+          <button type="button" class="btn btn--chip" data-days="7">+7 dagen</button>
+        </div>
+        <label class="form__row">
+          <span class="form__label">Volgend contactmoment *</span>
+          <input type="date" id="nc-date" required />
+        </label>
+        <label class="form__row">
+          <span class="form__label">Afgesproken tijd / afspraak (optioneel)</span>
+          <input type="text" id="nc-appointment" placeholder="Bijv. Na 14:00 proberen" autocomplete="off" />
+        </label>
+        <label class="form__row">
+          <span class="form__label">Korte notitie (optioneel)</span>
+          <textarea id="nc-note" rows="2" placeholder="Bijv. Voicemail ingesproken"></textarea>
+        </label>
+        <div class="form__actions">
+          <button type="button" class="btn btn--ghost" id="nocontact-cancel">Annuleren</button>
+          <button type="submit" class="btn btn--primary">Nieuwe beltaak</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nieuwe datum (zelfde taak verplaatsen) -->
   <div class="modal-overlay" id="reschedule-overlay" hidden>
     <div class="modal modal--small" role="dialog" aria-modal="true" aria-labelledby="reschedule-title">
       <div class="modal__header">
-        <h2 id="reschedule-title">Nieuwe opvolgdatum</h2>
+        <h2 id="reschedule-title">Nieuw contactmoment</h2>
         <button class="modal__close" id="reschedule-close" aria-label="Sluiten">&times;</button>
       </div>
       <form id="reschedule-form" class="form">
@@ -144,12 +241,12 @@
           <button type="button" class="btn btn--chip" data-days="14">+14 dagen</button>
         </div>
         <label class="form__row">
-          <span class="form__label">Kies een datum</span>
+          <span class="form__label">Volgend contactmoment *</span>
           <input type="date" id="reschedule-date" required />
         </label>
         <div class="form__actions">
           <button type="button" class="btn btn--ghost" id="reschedule-cancel">Annuleren</button>
-          <button type="submit" class="btn btn--primary">Plannen</button>
+          <button type="submit" class="btn btn--primary">Verplaatsen</button>
         </div>
       </form>
     </div>

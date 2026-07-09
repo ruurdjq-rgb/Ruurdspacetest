@@ -192,9 +192,33 @@ body {
 .badge--prio-hoog { color: var(--overdue); border-color: var(--overdue); }
 .badge--status-open { color: var(--accent); }
 .badge--status-wachten { color: var(--wait); }
+.badge--status-opgevolgd { color: var(--done); }
 .badge--status-gedaan { color: var(--done); }
 .badge--status-gewonnen { color: var(--done); border-color: var(--done); }
 .badge--status-verloren { color: var(--overdue); }
+
+/* Uitkomst-badge op afgehandelde kaarten */
+.badge--outcome {
+  color: var(--today);
+  border-color: var(--today);
+  font-weight: 600;
+}
+
+/* Afgesproken tijd / afspraak — opvallend zichtbaar */
+.card__appointment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid var(--today);
+  color: var(--today);
+  font-weight: 600;
+  font-size: 13px;
+}
+.card__appointment::before { content: "🕑"; }
 
 .card__note {
   margin-top: 8px;
